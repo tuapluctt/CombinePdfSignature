@@ -1,0 +1,6 @@
+external-sign:
+  url: "https://sign.example.com/api/sign"
+  alg: "RS256"
+  keyId: "key-123"
+  headers:
+    Authorization: "Bearer <token>"
