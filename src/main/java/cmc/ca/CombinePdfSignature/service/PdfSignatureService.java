@@ -102,11 +102,13 @@ public class PdfSignatureService {
         byte[] messageDigest = extractByteRangeDigest(prepared, req.getFieldName(), DigestAlgorithms.SHA256);
         PdfPKCS7 pkcs7 = new PdfPKCS7(null, chain, DigestAlgorithms.SHA256, null, new BouncyCastleDigest(), false);
         pkcs7.setExternalDigest(sigBytes, null, "RSA");
-        
 
-        
-        byte[] cms = pkcs7.getEncodedPKCS7(messageDigest, PdfSigner.CryptoStandard.CMS, null, null, null);
 
+        ITSAClient tsaClient = new TSAClientProxy();
+
+
+        byte[] cms = pkcs7.getEncodedPKCS7(messageDigest, PdfSigner.CryptoStandard.CMS, tsaClient, null, null);
+//        byte[] cms = pkcs7.getEncodedPKCS7(messageDigest, PdfSigner.CryptoStandard.CMS, null, null, null);
         if (cms.length > 32768) {
             throw new IllegalArgumentException("Signature size vượt quá estimatedSize (32768).");
         }

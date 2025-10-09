@@ -1,6 +1,6 @@
-external-sign:
-  url: "https://sign.example.com/api/sign"
-  alg: "RS256"
-  keyId: "key-123"
-  headers:
-    Authorization: "Bearer <token>"
+server:
+  port: 8082
+
+tsa:
+  proxy:
+    url: http://localhost:8081/api/tsa/timestamp-public
