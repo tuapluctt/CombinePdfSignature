@@ -25,7 +25,7 @@ import java.util.List;
 @RequiredArgsConstructor
 @RequestMapping("/api/v2/pdf-signature")
 public class DocumentTsaController {
-    @Value("${app.tsa-url}")
+    @Value("${tsa.proxy.url}")
     private String TSA_URL;
 
     @PostMapping(value = "/timestamp")

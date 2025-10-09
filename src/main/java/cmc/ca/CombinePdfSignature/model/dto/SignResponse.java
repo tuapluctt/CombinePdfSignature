@@ -7,7 +7,7 @@ import lombok.Data;
 @AllArgsConstructor
 public class SignResponse {
     private String message;
-    private String signedPdfPath;
+    private String signedPdfBase64;
 
     public SignResponse() {
 

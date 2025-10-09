@@ -7,7 +7,7 @@ import lombok.Data;
 @AllArgsConstructor
 public class GetHashResponse {
     private String hash;
-    private String preparedPdfPath;
+    private String preparedPdfBase64;
     private String signatureFieldName;
 
     public GetHashResponse() {

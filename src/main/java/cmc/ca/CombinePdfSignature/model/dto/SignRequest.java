@@ -4,9 +4,8 @@ import lombok.Data;
 
 @Data
 public class SignRequest {
-    private String preparedPdfPath;
+    private String preparedPdfBase64;
     private String signatureBase64;
-    private String certPath;
+    private String certBase64;
     private String fieldName;
-    private String tsaUrl; // URL của dịch vụ TSA
 }

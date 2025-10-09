@@ -4,7 +4,7 @@ import lombok.Data;
 
 @Data
 public class GetHashRequest {
-    private String filePath;
+    private String pdfBase64;
     private String certBase64;
     private SignAppearanceRequest signAppearanceRequest;
 }

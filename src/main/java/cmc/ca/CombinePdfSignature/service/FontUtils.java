@@ -24,22 +24,39 @@ public class FontUtils {
      * @param fontName tên font (không cần .ttf) ví dụ: "Arial" -> fonts/Arial.ttf
      * @return PdfFont đã load, fallback HELVETICA nếu lỗi
      */
-    public static PdfFont loadFont(String fontName) throws IOException {
-        String fontPath = "fonts/" + fontName + ".ttf";
-
-        // Lấy URL của resource
-        URL fontUrl = FontUtils.class.getClassLoader().getResource(fontPath);
-        if (fontUrl == null) {
-            throw new IOException("Font [" + fontName + "] không tìm thấy trong resources/fonts");
+    public static PdfFont loadFont(String fontName) {
+        try {
+            // Thử tìm trong /app/fonts (Docker)
+            String dockerFontPath = "/app/fonts/" + fontName + ".ttf";
+            File dockerFont = new File(dockerFontPath);
+            if (dockerFont.exists()) {
+                return PdfFontFactory.createFont(
+                        dockerFontPath,
+                        PdfEncodings.IDENTITY_H,
+                        PdfFontFactory.EmbeddingStrategy.PREFER_EMBEDDED
+                );
+            }
+            
+            // Fallback về resources (local)
+            String fontPath = "fonts/" + fontName + ".ttf";
+            URL fontUrl = FontUtils.class.getClassLoader().getResource(fontPath);
+            if (fontUrl != null) {
+                String fontFilePath = new File(fontUrl.getFile()).getAbsolutePath();
+                return PdfFontFactory.createFont(
+                        fontFilePath,
+                        PdfEncodings.IDENTITY_H,
+                        PdfFontFactory.EmbeddingStrategy.PREFER_EMBEDDED
+                );
+            }
+        } catch (Exception e) {
+            log.warn("Cannot load font {}: {}", fontName, e.getMessage());
         }
-
-        String fontFilePath = new File(fontUrl.getFile()).getAbsolutePath();
-
-        // Dùng EmbeddingStrategy để thay thế boolean embedded
-        return PdfFontFactory.createFont(
-                fontFilePath,
-                PdfEncodings.IDENTITY_H,
-                PdfFontFactory.EmbeddingStrategy.PREFER_EMBEDDED
-        );
+        
+        // Fallback to default font
+        try {
+            return PdfFontFactory.createFont();
+        } catch (IOException e) {
+            throw new RuntimeException("Cannot create default font", e);
+        }
     }
 }

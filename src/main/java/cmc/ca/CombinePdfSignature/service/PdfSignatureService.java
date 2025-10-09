@@ -58,18 +58,31 @@ public class PdfSignatureService {
         }
 
         Certificate[] chain = new Certificate[]{cert};
-        String srcPath = request.getFilePath();
-        String destPath = buildPreparedPath(srcPath);
-
+        
+        // Xử lý PDF từ Base64 input
+        byte[] pdfBytes = Base64.getDecoder().decode(request.getPdfBase64());
         ExternalBlankSignatureContainer external = new ExternalBlankSignatureContainer();
+        
+        byte[] preparedPdfBytes;
+        try (ByteArrayInputStream bis = new ByteArrayInputStream(pdfBytes);
+             PdfReader reader = new PdfReader(bis);
+             ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
 
-        try (PdfReader reader = new PdfReader(srcPath);
-             FileOutputStream fos = new FileOutputStream(destPath)) {
-
-            PdfSigner signer = new PdfSigner(reader, fos, new StampingProperties().useAppendMode());
+            PdfSigner signer = new PdfSigner(reader, baos, new StampingProperties().useAppendMode());
             signer.setFieldName(fieldName);
             setupCompleteSignatureAppearance(signer, cert, request.getSignAppearanceRequest());
             signer.signExternalContainer(external, 32768);
+            preparedPdfBytes = baos.toByteArray();
+        }
+        
+        // Lưu file _prepared.pdf trong thư mục tmp
+        String preparedFileName = "tmp/prepared_" + System.currentTimeMillis() + ".pdf";
+        new File("tmp").mkdirs();
+        try (FileOutputStream fos = new FileOutputStream(preparedFileName)) {
+            fos.write(preparedPdfBytes);
+            log.info("Prepared PDF saved to: {}", preparedFileName);
+        } catch (Exception e) {
+            log.warn("Failed to save prepared PDF: {}", e.getMessage());
         }
 
         byte[] messageDigest = external.getMessageDigest();
@@ -79,7 +92,7 @@ public class PdfSignatureService {
 
         GetHashResponse resp = new GetHashResponse();
         resp.setHash(Base64.getEncoder().encodeToString(hashToSign));
-        resp.setPreparedPdfPath(destPath);
+        resp.setPreparedPdfBase64(preparedFileName); // Trả về đường dẫn file
         resp.setSignatureFieldName(fieldName);
         return resp;
     }
@@ -88,47 +101,51 @@ public class PdfSignatureService {
         validateSignRequest(req);
 
         byte[] sigBytes = Base64.getDecoder().decode(req.getSignatureBase64());
-
+        byte[] certBytes = Base64.getDecoder().decode(req.getCertBase64());
+        
         CertificateFactory cf = CertificateFactory.getInstance("X.509");
         X509Certificate signerCert;
-        try (InputStream in = new FileInputStream(req.getCertPath())) {
-            signerCert = (X509Certificate) cf.generateCertificate(in);
+        try (ByteArrayInputStream bais = new ByteArrayInputStream(certBytes)) {
+            signerCert = (X509Certificate) cf.generateCertificate(bais);
         }
 
         Certificate[] chain = new Certificate[]{signerCert};
-        String prepared = req.getPreparedPdfPath();
-        String signedPath = buildSignedPathFromPrepared(prepared);
+        
+        // Đọc file prepared PDF từ đường dẫn
+        byte[] preparedPdfBytes = Files.readAllBytes(Paths.get(req.getPreparedPdfBase64()));
 
-        byte[] messageDigest = extractByteRangeDigest(prepared, req.getFieldName(), DigestAlgorithms.SHA256);
+        byte[] messageDigest = extractByteRangeDigest(preparedPdfBytes, req.getFieldName(), DigestAlgorithms.SHA256);
         PdfPKCS7 pkcs7 = new PdfPKCS7(null, chain, DigestAlgorithms.SHA256, null, new BouncyCastleDigest(), false);
         pkcs7.setExternalDigest(sigBytes, null, "RSA");
 
-
         ITSAClient tsaClient = new TSAClientProxy();
-
-
         byte[] cms = pkcs7.getEncodedPKCS7(messageDigest, PdfSigner.CryptoStandard.CMS, tsaClient, null, null);
-//        byte[] cms = pkcs7.getEncodedPKCS7(messageDigest, PdfSigner.CryptoStandard.CMS, null, null, null);
+        
         if (cms.length > 32768) {
             throw new IllegalArgumentException("Signature size vượt quá estimatedSize (32768).");
         }
 
-        try (PdfDocument doc = new PdfDocument(new PdfReader(prepared));
-             FileOutputStream fos = new FileOutputStream(signedPath)) {
-            PdfSigner.signDeferred(doc, req.getFieldName(), fos, new cmc.ca.CombinePdfSignature.model.container.CmsSignatureContainer(cms));
+        byte[] signedPdfBytes;
+        try (ByteArrayInputStream bis = new ByteArrayInputStream(preparedPdfBytes);
+             PdfDocument doc = new PdfDocument(new PdfReader(bis));
+             ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+            PdfSigner.signDeferred(doc, req.getFieldName(), baos, new cmc.ca.CombinePdfSignature.model.container.CmsSignatureContainer(cms));
+            signedPdfBytes = baos.toByteArray();
         }
+        
 
-        log.info("Signed PDF created: {}", signedPath);
+
+        log.info("Signed PDF created successfully");
 
         SignResponse signResponse = new SignResponse();
         signResponse.setMessage("Ký thành công");
-        signResponse.setSignedPdfPath(signedPath);
+        signResponse.setSignedPdfBase64(Base64.getEncoder().encodeToString(signedPdfBytes));
         return signResponse;
     }
 
     private void validateGetHashRequest(GetHashRequest request) {
-        if (!StringUtils.hasText(request.getFilePath()) || !Files.exists(Paths.get(request.getFilePath()))) {
-            throw new IllegalArgumentException("Đường dẫn file PDF không hợp lệ hoặc không tồn tại.");
+        if (!StringUtils.hasText(request.getPdfBase64())) {
+            throw new IllegalArgumentException("PDF Base64 không được rỗng.");
         }
         if (!StringUtils.hasText(request.getCertBase64())) {
             throw new IllegalArgumentException("Chứng chỉ base64 không được rỗng.");
@@ -136,15 +153,14 @@ public class PdfSignatureService {
     }
 
     private void validateSignRequest(SignRequest req) {
-        if (!StringUtils.hasText(req.getPreparedPdfPath()) || !Files.exists(Paths.get(req.getPreparedPdfPath()))) {
-            throw new IllegalArgumentException("Đường dẫn prepared PDF không hợp lệ hoặc không tồn tại.");
+        if (!StringUtils.hasText(req.getPreparedPdfBase64()) || !Files.exists(Paths.get(req.getPreparedPdfBase64()))) {
+            throw new IllegalArgumentException("Prepared PDF file không tồn tại.");
         }
         if (!StringUtils.hasText(req.getSignatureBase64())) {
             throw new IllegalArgumentException("Chuỗi chữ ký base64 không được rỗng.");
         }
-        if (!StringUtils.hasText(req.getCertPath()) || !Files.exists(Paths.get(req.getCertPath()))) {
-
-            throw new IllegalArgumentException("Đường dẫn file .cer signer không hợp lệ hoặc không tồn tại.");
+        if (!StringUtils.hasText(req.getCertBase64())) {
+            throw new IllegalArgumentException("Chứng chỉ base64 không được rỗng.");
         }
     }
 
@@ -256,9 +272,10 @@ public class PdfSignatureService {
         return new java.io.File(f.getParent(), name).getAbsolutePath();
     }
 
-    private static byte[] extractByteRangeDigest(String preparedPdfPath, String fieldName, String digestAlgo) throws IOException {
+    private static byte[] extractByteRangeDigest(byte[] preparedPdfBytes, String fieldName, String digestAlgo) throws IOException {
         long[] byteRange;
-        try (PdfDocument doc = new PdfDocument(new PdfReader(preparedPdfPath))) {
+        try (ByteArrayInputStream bis = new ByteArrayInputStream(preparedPdfBytes);
+             PdfDocument doc = new PdfDocument(new PdfReader(bis))) {
             SignatureUtil sigUtil = new SignatureUtil(doc);
             PdfSignature signature = sigUtil.getSignature(fieldName);
             if (signature == null) {
@@ -271,19 +288,17 @@ public class PdfSignatureService {
             }
         }
 
-        try (RandomAccessFile raf = new RandomAccessFile(preparedPdfPath, "r")) {
-            raf.seek(byteRange[0]);
-            byte[] part1 = new byte[(int) byteRange[1]];
-            raf.readFully(part1);
+        byte[] part1 = new byte[(int) byteRange[1]];
+        byte[] part2 = new byte[(int) byteRange[3]];
+        
+        System.arraycopy(preparedPdfBytes, (int) byteRange[0], part1, 0, part1.length);
+        System.arraycopy(preparedPdfBytes, (int) byteRange[2], part2, 0, part2.length);
 
-            raf.seek(byteRange[2]);
-            byte[] part2 = new byte[(int) byteRange[3]];
-            raf.readFully(part2);
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(part1.length + part2.length);
+        baos.write(part1);
+        baos.write(part2);
 
-            ByteArrayOutputStream baos = new ByteArrayOutputStream(part1.length + part2.length);
-            baos.write(part1);
-            baos.write(part2);
-
+        try {
             return DigestAlgorithms.digest(new ByteArrayInputStream(baos.toByteArray()), MessageDigest.getInstance(digestAlgo));
         } catch (NoSuchAlgorithmException e) {
             throw new RuntimeException(e);
