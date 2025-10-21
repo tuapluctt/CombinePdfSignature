@@ -1,15 +1,11 @@
 package cmc.ca.CombinePdfSignature.service;
 
+import cmc.ca.CombinePdfSignature.model.container.CmsSignatureContainer;
 import cmc.ca.CombinePdfSignature.model.container.ExternalBlankSignatureContainer;
 import cmc.ca.CombinePdfSignature.model.dto.*;
-import com.itextpdf.io.font.FontProgram;
-import com.itextpdf.io.font.FontProgramFactory;
-import com.itextpdf.io.font.PdfEncodings;
-import com.itextpdf.io.font.constants.StandardFonts;
 import com.itextpdf.io.image.ImageData;
 import com.itextpdf.io.image.ImageDataFactory;
 import com.itextpdf.kernel.font.PdfFont;
-import com.itextpdf.kernel.font.PdfFontFactory;
 import com.itextpdf.kernel.geom.Rectangle;
 import com.itextpdf.kernel.pdf.*;
 import com.itextpdf.signatures.*;
@@ -118,8 +114,7 @@ public class PdfSignatureService {
         PdfPKCS7 pkcs7 = new PdfPKCS7(null, chain, DigestAlgorithms.SHA256, null, new BouncyCastleDigest(), false);
         pkcs7.setExternalDigest(sigBytes, null, "RSA");
 
-        ITSAClient tsaClient = new TSAClientProxy();
-        byte[] cms = pkcs7.getEncodedPKCS7(messageDigest, PdfSigner.CryptoStandard.CMS, tsaClient, null, null);
+        byte[] cms = pkcs7.getEncodedPKCS7(messageDigest, PdfSigner.CryptoStandard.CMS, null, null, null);
         
         if (cms.length > 32768) {
             throw new IllegalArgumentException("Signature size vượt quá estimatedSize (32768).");
@@ -129,7 +124,7 @@ public class PdfSignatureService {
         try (ByteArrayInputStream bis = new ByteArrayInputStream(preparedPdfBytes);
              PdfDocument doc = new PdfDocument(new PdfReader(bis));
              ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
-            PdfSigner.signDeferred(doc, req.getFieldName(), baos, new cmc.ca.CombinePdfSignature.model.container.CmsSignatureContainer(cms));
+            PdfSigner.signDeferred(doc, req.getFieldName(), baos, new CmsSignatureContainer(cms));
             signedPdfBytes = baos.toByteArray();
         }
         
