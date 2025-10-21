@@ -1,6 +1,2 @@
 server:
   port: 8082
-
-tsa:
-  proxy:
-    url: http://localhost:8081/api/tsa/timestamp-public
