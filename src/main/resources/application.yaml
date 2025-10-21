@@ -3,4 +3,6 @@ server:
 
 tsa:
   proxy:
-    url: http://localhost:8081/api/tsa/timestamp-public
+    url: http://localhost:3001/api/signing/timestamp-hash
+    username: cmcca
+    password: cmcca2025

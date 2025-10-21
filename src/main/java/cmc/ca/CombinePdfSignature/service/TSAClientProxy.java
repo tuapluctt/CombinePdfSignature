@@ -1,13 +1,13 @@
 package cmc.ca.CombinePdfSignature.service;
 
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.itextpdf.signatures.ITSAClient;
-import lombok.RequiredArgsConstructor;
 import org.bouncycastle.tsp.TSPAlgorithms;
 import org.bouncycastle.tsp.TimeStampRequest;
 import org.bouncycastle.tsp.TimeStampRequestGenerator;
 import org.bouncycastle.tsp.TimeStampResponse;
-import org.springframework.beans.factory.annotation.Value;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -15,17 +15,26 @@ import java.io.OutputStream;
 import java.math.BigInteger;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Base64;
 
-@RequiredArgsConstructor
 public class TSAClientProxy implements ITSAClient {
+    
+    private final String TsaUrl;
+    private final  String username;
+    private final String password;
+    private String authToken;
+    private final ObjectMapper objectMapper;
 
-    @Value("${tsa.proxy.url}")
-    private String proxyUrl;
+    public TSAClientProxy(String TsaUrl, String username, String password) {
+        this.TsaUrl = TsaUrl;
+        this.username = username;
+        this.password = password;
+        this.objectMapper = new ObjectMapper();
+    }
+
 
     @Override
     public int getTokenSizeEstimate() {
@@ -37,12 +46,46 @@ public class TSAClientProxy implements ITSAClient {
         return MessageDigest.getInstance("SHA-256");
     }
 
+    // Đăng nhập lấy JWT token
+    private void authenticate() throws Exception {
+        if (authToken != null) {
+            return; // Đã có token
+        }
+
+        URL loginUrl = new URL("http://localhost:3001/api/auth/login");
+        HttpURLConnection conn = (HttpURLConnection) loginUrl.openConnection();
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/json");
+
+        // Tạo login request
+        String loginJson = String.format("{\"username\":\"%s\",\"password\":\"%s\"}", username, password);
+
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(loginJson.getBytes());
+        }
+
+        // Đọc response
+        if (conn.getResponseCode() == 200) {
+            try (InputStream is = conn.getInputStream()) {
+                JsonNode response = objectMapper.readTree(is);
+                authToken = response.get("token").asText();
+                System.out.println("Authentication successful");
+            }
+        } else {
+            throw new Exception("Authentication failed: " + conn.getResponseCode());
+        }
+    }
+
     @Override
     public byte[] getTimeStampToken(byte[] bytes) throws Exception {
+        // 1. Đăng nhập lấy token
+        authenticate();
+
         String hashBase64 = Base64.getEncoder().encodeToString(bytes);
         System.out.println("Hash (Base64): " + hashBase64);
 
-        // Tạo TimeStampReq bằng BouncyCastle
+        // 2. Tạo TimeStampReq bằng BouncyCastle
         TimeStampRequestGenerator reqGen = new TimeStampRequestGenerator();
         reqGen.setCertReq(true);
 
@@ -55,13 +98,14 @@ public class TSAClientProxy implements ITSAClient {
         );
         byte[] requestBytes = request.getEncoded();
 
-        // Tạo URL với query param ?hash=...
-        URL url = new URL(proxyUrl);
+        // 3. Tạo URL với query param ?hash=...
+        URL url = new URL(TsaUrl);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setRequestMethod("POST");
         conn.setDoOutput(true);
         conn.setRequestProperty("Content-Type", "application/timestamp-query");
         conn.setRequestProperty("Accept", "application/timestamp-reply");
+        conn.setRequestProperty("Authorization", "Bearer " + authToken);
         // TSA có thể yêu cầu header khác, API key, basic auth, puclic
 
     //    conn.setRequestProperty("X-API-Key", "demo-api-key-123"); // truyền API key nếu STA yêu cầu

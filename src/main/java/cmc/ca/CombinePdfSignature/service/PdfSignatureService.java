@@ -16,6 +16,7 @@ import com.itextpdf.signatures.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -31,11 +32,19 @@ import java.security.cert.X509Certificate;
 import java.text.SimpleDateFormat;
 import java.util.Base64;
 import java.util.Date;
+import java.util.List;
 
 @Service
 @Slf4j
 @RequiredArgsConstructor
 public class PdfSignatureService {
+
+    @Value("${tsa.proxy.url}")
+    private String tsaUrl;
+    @Value("${tsa.proxy.username}")
+    private String username;
+    @Value("${tsa.proxy.password}")
+    private String password;
 
     static {
         if (Security.getProvider("BC") == null) {
@@ -118,7 +127,7 @@ public class PdfSignatureService {
         PdfPKCS7 pkcs7 = new PdfPKCS7(null, chain, DigestAlgorithms.SHA256, null, new BouncyCastleDigest(), false);
         pkcs7.setExternalDigest(sigBytes, null, "RSA");
 
-        ITSAClient tsaClient = new TSAClientProxy();
+        ITSAClient tsaClient = new TSAClient(tsaUrl,username,password);
         byte[] cms = pkcs7.getEncodedPKCS7(messageDigest, PdfSigner.CryptoStandard.CMS, tsaClient, null, null);
         
         if (cms.length > 32768) {
@@ -132,14 +141,55 @@ public class PdfSignatureService {
             PdfSigner.signDeferred(doc, req.getFieldName(), baos, new cmc.ca.CombinePdfSignature.model.container.CmsSignatureContainer(cms));
             signedPdfBytes = baos.toByteArray();
         }
-        
-
-
         log.info("Signed PDF created successfully");
+
+        // ================================================
+        // 🔒 Bổ sung phần bật LTV sau khi ký
+        // ================================================
+        byte[] finalPdfBytes;
+        try (
+                PdfReader reader = new PdfReader(new ByteArrayInputStream(signedPdfBytes));
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                PdfDocument pdfDoc = new PdfDocument(reader, new PdfWriter(baos), new StampingProperties().useAppendMode())
+        ) {
+            // ✅ Khởi tạo OCSP + CRL client
+            OCSPVerifier ocspVerifier = new OCSPVerifier(null, null);
+            IOcspClient ocspClient = new OcspClientBouncyCastle(ocspVerifier);
+            ICrlClient crlClient = new CrlClientOnline();
+
+            // ✅ Lấy tên chữ ký cuối cùng trong PDF
+            SignatureUtil signUtil = new SignatureUtil(pdfDoc);
+            List<String> sigNames = signUtil.getSignatureNames();
+
+            if (!sigNames.isEmpty()) {
+                String signatureName = sigNames.get(sigNames.size() - 1);
+
+                LtvVerification ltv = new LtvVerification(pdfDoc);
+                ltv.addVerification(
+                        signatureName,
+                        ocspClient,
+                        crlClient,
+                        LtvVerification.CertificateOption.WHOLE_CHAIN,
+                        LtvVerification.Level.OCSP_CRL,
+                        LtvVerification.CertificateInclusion.YES
+                );
+                ltv.merge();
+            }
+
+            // 🔹 Phải đóng document để ghi DSS vào file
+            pdfDoc.close();
+            finalPdfBytes = baos.toByteArray();
+        }
+
+        log.info("LTV information added successfully");
+
+// ================================================
+// ✅ Trả về kết quả
+// ================================================
 
         SignResponse signResponse = new SignResponse();
         signResponse.setMessage("Ký thành công");
-        signResponse.setSignedPdfBase64(Base64.getEncoder().encodeToString(signedPdfBytes));
+        signResponse.setSignedPdfBase64(Base64.getEncoder().encodeToString(finalPdfBytes));
         return signResponse;
     }
 
@@ -153,8 +203,26 @@ public class PdfSignatureService {
     }
 
     private void validateSignRequest(SignRequest req) {
-        if (!StringUtils.hasText(req.getPreparedPdfBase64()) || !Files.exists(Paths.get(req.getPreparedPdfBase64()))) {
-            throw new IllegalArgumentException("Prepared PDF file không tồn tại.");
+        if (!StringUtils.hasText(req.getPreparedPdfBase64())) {
+            throw new IllegalArgumentException("Prepared PDF path không được rỗng.");
+        }
+        
+        // Kiểm tra file tồn tại - thử cả đường dẫn gốc và system temp
+        String filePath = req.getPreparedPdfBase64();
+        if (!Files.exists(Paths.get(filePath))) {
+            // Nếu là đường dẫn tương đối, thử trong system temp
+            if (filePath.startsWith("tmp/")) {
+                String tempDir = System.getProperty("java.io.tmpdir");
+                String fileName = filePath.substring(4); // bỏ "tmp/"
+                filePath = Paths.get(tempDir, fileName).toString();
+                if (!Files.exists(Paths.get(filePath))) {
+                    throw new IllegalArgumentException("Prepared PDF file không tồn tại: " + req.getPreparedPdfBase64());
+                }
+                // Cập nhật lại path trong request
+                req.setPreparedPdfBase64(filePath);
+            } else {
+                throw new IllegalArgumentException("Prepared PDF file không tồn tại: " + req.getPreparedPdfBase64());
+            }
         }
         if (!StringUtils.hasText(req.getSignatureBase64())) {
             throw new IllegalArgumentException("Chuỗi chữ ký base64 không được rỗng.");
